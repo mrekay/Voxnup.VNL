@@ -189,11 +189,20 @@ class FileRequest
      * uzantısız ad...) dosya taşınmaz, false döner. Uzantı izin listesi yine
      * çağıranın işidir; bu, listeyi unutan kodun ikinci savunma hattıdır —
      * generateRandomName() istemcinin uzantısını aynen taşır.
+     *
+     * 4.2.0: $allow ('pdf,xml', dizi ya da null). Verilirse hedefin uzantısı
+     * listede olmalıdır. Verilmezse FileManagerModule::EXPLICIT_EXTENSIONS
+     * (xml, xsl, xslt, mht) reddedilir: tarayıcı onları aynı kökende betik
+     * çalıştıran belge olarak açabilir. XML kabul eden çağrı listeyi yazar:
+     * $fileReq->move('fatura', $hedef, 0, 'xml').
      */
-    public function move($key, $destination, $index = 0)
+    public function move($key, $destination, $index = 0, $allow = null)
     {
-        if (!FileManagerModule::IsSafeUploadName(basename(str_replace('\\', '/', (string)$destination)))) {
-            error_log('[VNL][Upload] Güvensiz hedef adı reddedildi: ' . basename((string)$destination));
+        $name = basename(str_replace('\\', '/', (string)$destination));
+
+        if (!FileManagerModule::IsSafeUploadName($name)
+            || !FileManagerModule::ExtensionAllowed((string)pathinfo($name, PATHINFO_EXTENSION), $allow)) {
+            error_log('[VNL][Upload] Güvensiz hedef adı reddedildi: ' . $name);
 
             return false;
         }

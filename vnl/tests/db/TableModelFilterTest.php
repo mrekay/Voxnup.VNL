@@ -20,6 +20,8 @@ final class VnlTableModelFilterRow extends TableModel
         'id'    => ['name' => 'tbl_vnl_test_tablemodel.id'],
         'name'  => ['name' => 'tbl_vnl_test_tablemodel.name', 'operator' => 'like'],
         'range' => ['name' => 'tbl_vnl_test_tablemodel.id', 'operator' => 'between'],
+        'owner' => ['name' => 'tbl_vnl_test_tablemodel.id', 'required' => true],
+        'zid'   => ['name' => 'tbl_vnl_test_tablemodel.id', 'zero' => true],
     ];
 
     public static function SelectList($filters = [], $extras = [])
@@ -154,5 +156,46 @@ final class TableModelFilterTest extends VnlTestCase
             ['500 TL', 'a_b', 'axb', 'c\\d', 'cd', 'k[a]z', 'kaz', 'x!y'],
             $this->tableNames('notContains', '50%')
         );
+    }
+
+    /* ---------------- boş filtre (4.2.0) ---------------- */
+
+    /** Select(['id' => 0]) ilk satırı (çoğu zaman ilk yöneticiyi) döndürüyordu. */
+    public function testSelectWithEmptyValueReturnsNull(): void
+    {
+        $this->seed(['ilk', 'ikinci']);
+
+        foreach ([0, '0', '', null, false] as $empty) {
+            $this->assertNull(VnlTableModelFilterRow::Select(['id' => $empty]), 'id=' . json_encode($empty));
+        }
+        $this->assertNull(VnlTableModelFilterRow::Select(['id' => 2, 'name' => '']), 'biri boş');
+        $this->assertNull(VnlTableModelFilterRow::Select(['id' => ['value' => '']]), 'uzun biçim');
+
+        $this->assertSame('ikinci', VnlTableModelFilterRow::Select(['id' => 2])->name);
+        $this->assertSame('ilk', VnlTableModelFilterRow::Select()->name, 'filtresiz: eski davranış');
+    }
+
+    /** 'zero' => true anahtarında 0 boş değil, değerdir. */
+    public function testSelectZeroAllowedColumnKeepsZero(): void
+    {
+        $this->seed(['ilk']);
+
+        $this->assertNull(VnlTableModelFilterRow::Select(['zid' => 0]), 'id = 0 satırı yok');
+        $this->assertSame('ilk', VnlTableModelFilterRow::Select(['zid' => 1])->name);
+    }
+
+    /** Liste: varsayılan "boş = tümü" korunur; 'required' anahtarda boş = hiç. */
+    public function testRequiredFilterWithEmptyValueReturnsNothing(): void
+    {
+        $this->seed(['a', 'b']);
+
+        $this->assertSame(['a', 'b'], $this->names(['id' => 0]), 'varsayılan sözleşme');
+
+        foreach ([0, '0', '', null] as $empty) {
+            $this->assertSame([], $this->names(['owner' => $empty]), 'owner=' . json_encode($empty));
+        }
+
+        $this->assertSame(['b'], $this->names(['owner' => 2]));
+        $this->assertSame(['a', 'b'], $this->names([]), 'anahtar hiç verilmedi');
     }
 }

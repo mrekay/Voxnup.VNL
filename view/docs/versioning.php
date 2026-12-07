@@ -239,6 +239,18 @@ php vnl.php migrate --run       şemayı güncelle</code></pre></div>
                             <code>update</code> yalnızca <code>vnl/</code> dizinini değiştirir; projenin hiçbir dosyasına dokunmaz. Sırayla: arşivi ve <code>.sig</code> imzasını indirir, <b>arşivi açmadan önce</b> imzayı kurulu çekirdeğin <code>vnl/KEYS</code>'ine karşı doğrular (4.0.0), arşivi açıp kendi <code>MANIFEST</code>'ine karşı sınar (MANIFEST'siz ya da MANIFEST'te olmayan dosya taşıyan arşiv reddedilir), mevcut çekirdeği <code>vnl.bak/</code> altına yedekler, sonra <b>yalnız içeriği değişen dosyaları</b> yazıp yeni sürümde bulunmayanları siler. Uygulama yarıda kalırsa yedek <b>kendiliğinden</b> geri yüklenir; sonradan bir sorun çıkarsa <code>php vnl.php update --rollback</code>.
                         </p>
 
+                        <p class="fs-6 text-body mb-3">
+                            <b>Panelden ya da koddan güncelleme (4.2.0).</b> Arşivi kendiniz indirip açmayın — imzası doğrulanmamış bir arşiv, güncelleme deposunu ya da bir yönetici hesabını ele geçirenin sunucuda kod çalıştırması demektir. Komutla aynı yol tek bir metottadır; imzasız ya da imzası tutmayan arşivi <code>--insecure</code> karşılığı olmadan reddeder ve hata durumunda çekirdeğe dokunmaz:
+                        </p>
+                        <div class="vnl-code mb-5"><pre class="mb-0" style="background:transparent; white-space:pre-wrap;"><code>require_once VNL_PATH . '/tools/update.php';
+$u = new VnlUpdate();
+
+$sonuc = $u-&gt;installVerified('4.2.0');            // indir + imza + MANIFEST + uygula
+$sonuc = $u-&gt;installVerified('4.2.0', [            // elde indirilmiş arşiv
+    'blob' =&gt; $arsiv, 'signature' =&gt; $imza,
+]);
+$u-&gt;verifyArchive($arsiv, $imza);                  // yalnız doğrula; değilse istisna</code></pre></div>
+
                         <div class="table-responsive mb-5">
                             <table class="table table-row-dashed align-middle fs-6">
                                 <tbody>

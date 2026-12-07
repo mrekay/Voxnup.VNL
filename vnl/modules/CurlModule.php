@@ -35,6 +35,7 @@ class CurlModule
     static function Curl($url, $post_params, $content_type = 'application/x-www-form-urlencoded', $basic_auth = ['username' => '', 'password' => ''])
     {
         if (!self::isHttpUrl($url)) return false;
+        $url = self::lowerScheme($url);
 
         if (!empty($post_params)) {
             $query = http_build_query($post_params);
@@ -65,6 +66,7 @@ class CurlModule
     static function Post($url, $post_params, $content_type = 'application/x-www-form-urlencoded', $basic_auth = ['username' => '', 'password' => ''])
     {
         if (!self::isHttpUrl($url)) return false;
+        $url = self::lowerScheme($url);
 
         switch ($content_type) {
             case 'application/json':
@@ -103,6 +105,7 @@ class CurlModule
     static function GetCurlPage($url = '', $timeout = 5,$is_json = true)
     {
         if (empty($url) || !self::isHttpUrl($url)) return false;
+        $url = self::lowerScheme($url);
 
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $url);
@@ -127,6 +130,19 @@ class CurlModule
         $result = json_decode((string)$result, true);
 
         return $result;
+    }
+
+    /**
+     * Şemayı küçük harfe çevirir (4.2.0). isHttpUrl() şemayı küçültüp
+     * karşılaştırır ama sarmalayıcıya adresin kendisi gider; yamasız PHP'de
+     * "HTTPS://" http sarmalayıcısında TLS'siz, düz metin istek olur
+     * (GHSA-f6gg-rchx-xw8j). Denetlenen ile gönderilen aynı olsun.
+     */
+    private static function lowerScheme(string $url): string
+    {
+        $pos = strpos($url, ':');
+
+        return $pos === false ? $url : strtolower(substr($url, 0, $pos)) . substr($url, $pos);
     }
 
     /** Yalnız http(s) ve sunucu adı olan adres. */

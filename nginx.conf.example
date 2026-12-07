@@ -48,6 +48,7 @@ server {
     # denenir, ilk eşleşen kazanır):
     #
     # location ~* ^/(files|uploads?|media|storage)/.*\.(php\d*|phtml|pht|phar|phps|pgif|cgi|pl|py|shtml?)(\.|/|$) { deny all; }
+    # location ~* ^/(files|uploads?|media|storage)/.*\.(xml|xsl|xslt|mht|mhtml)$ { add_header Content-Security-Policy "sandbox" always; add_header X-Content-Type-Options "nosniff" always; }
     # location ~* ^/(vnl\.bak|dist|tests|docker)(/|$) { deny all; }
     # location ~* ^/vnl/(?!assets/) { deny all; }
     # location ~* ^/(actions|classes|commands|config|controller|exceptions|extensions|files/cache|files/logs|helpers|jobs|languages|migrations|modules|validators|view)/.+\.(php\d*|phtml|json|sql|md|log|lock|ini|env)$ { deny all; }

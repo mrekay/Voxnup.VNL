@@ -134,9 +134,30 @@ class VnlTableRequest
      */
     public array $selection = ['mode' => self::SELECT_SOME, 'ids' => [], 'except' => []];
 
-    public static function from($req): self
+    /**
+     * Bellekteki satırlarla çalışan yolların (filterRows, distinctFrom,
+     * groupFrom, pivot) kabul ettiği sütun adları (4.2.0); null = sınırsız.
+     *
+     * SQL yolu adı applyFilters()/editColumn()'daki $columns haritasından
+     * geçirir; bellek yolunda o harita yoktu ve istemcinin yazdığı ad
+     * doğrudan satır anahtarı oluyordu. Satırlar ham bir kayıttan gelirse
+     * (stdClass, $hidden'sız model) ekranda hiç gösterilmeyen bir sütun —
+     * password, totp_secret — op=distinct&col=password ile dökülür ya da
+     * filtreyle karakter karakter sınanırdı. Listedeki ad yoksa:
+     * distinct/group/pivot isteği hatayla biter, filtre yok sayılır
+     * (applyFilters gibi).
+     *
+     *   $t = VnlTableRequest::from($req, ['id', 'ad', 'sehir', 'tutar']);
+     */
+    private ?array $allowed = null;
+
+    public static function from($req, ?array $columns = null): self
     {
         $self = new self();
+
+        if ($columns !== null) {
+            $self->allowColumns($columns);
+        }
 
         $op = (string)$req->post('op', self::OP_LIST);
         $ops = [
@@ -165,6 +186,18 @@ class VnlTableRequest
         $self->sort    = self::normalizeSort($req->post('sort'));
 
         return $self;
+    }
+
+    /**
+     * Bellek yolunun kabul edeceği sütunlar (4.2.0); bkz. $allowed.
+     * ['ad', 'sehir'] ya da applyFilters() biçimi ['sehir' => 'city'] —
+     * eşlemede istemcinin gördüğü ad (anahtar) geçerlidir.
+     */
+    public function allowColumns(array $columns): self
+    {
+        $this->allowed = array_map('strval', array_keys(self::columnMap($columns)));
+
+        return $this;
     }
 
     /** LIMIT/OFFSET hesabı. */
@@ -297,7 +330,7 @@ class VnlTableRequest
         $row = self::rowToArray($row);
 
         foreach (($filters ?? $this->filters) as $name => $entry) {
-            if (!array_key_exists($name, $row)) {
+            if (!array_key_exists($name, $row) || !$this->columnAllowed((string)$name)) {
                 continue;
             }
 
@@ -457,6 +490,8 @@ class VnlTableRequest
      */
     public function distinctFrom(array $rows): void
     {
+        $this->guardColumn($this->column);
+
         $column  = $this->column;
         $filters = $this->filtersExcept();
         $needle  = TextGeneralModule::trToLower($this->query);
@@ -540,6 +575,8 @@ class VnlTableRequest
      */
     public function groupFrom(array $rows, array $aggs = []): void
     {
+        $this->guardColumn($this->groupBy);
+
         $column  = $this->groupBy;
         $buckets = [];
 
@@ -758,6 +795,10 @@ class VnlTableRequest
         if ($rowKey === '' || $colKey === '') {
             return ['cols' => [], 'rows' => [], 'totals' => [], 'grand' => null];
         }
+
+        $this->guardColumn($rowKey);
+        $this->guardColumn($colKey);
+        $this->guardColumn($valKey);
 
         /* Önce ham değerler toplanır: ortalama ve adet ancak hepsi
            elde olunca doğru hesaplanabilir. */
@@ -1075,6 +1116,40 @@ class VnlTableRequest
         }
 
         return array_values(array_unique($out));
+    }
+
+    /** Ad bellek yolunda kullanılabilir mi? Liste verilmediyse her ad. */
+    private function columnAllowed(string $name): bool
+    {
+        return $this->allowed === null || in_array($name, $this->allowed, true);
+    }
+
+    /**
+     * İstemcinin istediği sütun listede yoksa istek hatayla biter (4.2.0).
+     * Liste hiç verilmediyse istek geçer ama günlüğe bir kez uyarı düşer:
+     * 5.0'da liste zorunlu olacak.
+     */
+    private function guardColumn(string $name): void
+    {
+        if ($name === '') {
+            return;
+        }
+
+        if ($this->allowed === null) {
+            static $warned = false;
+
+            if (!$warned) {
+                $warned = true;
+                error_log('[VNL][VnlTable] Bellek yolu sütun listesi olmadan çalıştı ("' . $name . '"). '
+                    . 'VnlTableRequest::from($req, [...sütunlar]) ya da ->allowColumns([...]) verin.');
+            }
+
+            return;
+        }
+
+        if (!in_array($name, $this->allowed, true)) {
+            throwErrorMessage('VnlTable: "' . $name . '" sütunu bu tabloda yok.', 400, 'VNL_TABLE_COLUMN');
+        }
     }
 
     /** ['ad', 'sehir'] ve ['sehir' => 'city'] biçimlerinin ikisi de kabul edilir. */

@@ -87,9 +87,21 @@ abstract class TableModel extends \Illuminate\Database\Eloquent\Model
         );
         $extras = empty($extras) ? $extras_default : array_merge($extras_default, $extras);
 
+        /* 4.2.0: 'required' => true işaretli anahtar VERİLMİŞ ama değeri boşsa
+           (0, '0', '', null — 'zero' => true ise 0 geçerlidir) sorgu hiçbir
+           satır döndürmez. Varsayılan "boş = filtre yok" sözleşmesi liste
+           ekranlarının "0 = tümü" seçimine dayanır ve korunur; ama sahiplik
+           ya da kimlik süzen bir anahtarda (user_id, api_key) boş değer
+           bütün tabloyu döndürüyordu. */
+        $required = self::emptyRequiredFilter($columns, $filters);
+
         $filters = self::setFilterDefault($columns, $filters);
 
         $query = self::query();
+
+        if ($required) {
+            $query->whereRaw('1 = 0');
+        }
 
         if ($extras['begin'])
             $query->offset($extras['begin']);
@@ -154,6 +166,31 @@ abstract class TableModel extends \Illuminate\Database\Eloquent\Model
     }
 
     /**
+     * Verilen filtrelerde değeri boş kalmış bir 'required' anahtar var mı
+     * (4.2.0)? Anahtar hiç verilmediyse zorunluluk yoktur.
+     */
+    protected static function emptyRequiredFilter($columns, $filters): bool
+    {
+        if (!is_array($filters) || !is_array($columns)) {
+            return false;
+        }
+
+        foreach ($filters as $key => $filter) {
+            if (empty($columns[$key]['required'])) {
+                continue;
+            }
+
+            $value = (is_array($filter) && array_key_exists('value', $filter)) ? $filter['value'] : $filter;
+
+            if (!self::filterHasValue($value, !empty($columns[$key]['zero']))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * 4.0.0: Filtre değeri olarak kabul edilen tek değerler: sayı, metin,
      * bool ve metne çevrilebilen nesne (Carbon gibi). Dizi ve diğer nesneler
      * reddedilir.
@@ -178,8 +215,36 @@ abstract class TableModel extends \Illuminate\Database\Eloquent\Model
         return strtr($value, ['!' => '!!', '%' => '!%', '_' => '!_', '[' => '![']);
     }
 
+    /**
+     * Tek kayıt.
+     *
+     * 4.2.0: Verilen anahtarlardan birinin değeri boşsa (0, '0', '', null;
+     * $columns'ta 'zero' => true olan anahtarda 0 geçerlidir) null döner.
+     * Önceden boş filtre sorgudan düşüyor ve Select(['id' => 0]) ya da
+     * Select(['api_key' => '']) tablonun İLK satırını — çoğu zaman ilk
+     * yöneticiyi — döndürüyordu. Hiç filtre verilmeyen Select() eskisi gibi
+     * ilk satırı döndürür.
+     */
     public static function Select($filter = null)
     {
+        if (is_array($filter) && $filter !== []) {
+            /* 'zero' bilgisi modelin $columns'ından; private tanımlayan ya da
+               hiç tanımlamayan modelde boş harita (0 da boş sayılır). */
+            try {
+                $columns = property_exists(static::class, 'columns') && is_array(static::$columns) ? static::$columns : [];
+            } catch (Error $e) {
+                $columns = [];
+            }
+
+            foreach ($filter as $key => $value) {
+                $value = (is_array($value) && array_key_exists('value', $value)) ? $value['value'] : $value;
+
+                if (!self::filterHasValue($value, !empty($columns[$key]['zero']))) {
+                    return null;
+                }
+            }
+        }
+
         return static::SelectList($filter, ['limit' => 1])->first();
     }
 

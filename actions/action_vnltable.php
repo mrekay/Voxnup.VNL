@@ -57,7 +57,12 @@ class action_vnltable
 
     public function getList($req)
     {
-        $t = VnlTableRequest::from($req);
+        /* Sütun listesi (4.2.0): bellekteki satırlarla çalışan yollar
+           (filterRows, distinctFrom, groupFrom, pivotFrom) istemcinin
+           yazdığı adı yalnız bu listede kabul eder. Satırlar ham bir
+           kayıttan geliyorsa (password, totp_secret taşıyan) bu liste
+           o sütunların dökülmesini engeller. */
+        $t = VnlTableRequest::from($req, array_keys(self::COLUMNS));
 
         /* Hücre düzenleme. Sütun adı istemciden geldiği için editColumn()
            beyaz listeye bakar; listede yoksa istek hatayla biter. */

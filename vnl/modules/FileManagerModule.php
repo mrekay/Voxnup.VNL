@@ -43,9 +43,34 @@ class FileManagerModule
     ];
 
     /**
+     * Yalnız AÇIKÇA izin verilirse kabul edilen uzantılar (4.2.0).
+     *
+     * Tarayıcı bunları aynı kökende belge olarak açar: XHTML ad alanlı bir
+     * .xml ya da bir .mht içindeki <script> çalışır (kalıcı XSS). Ama
+     * BLOCKED_EXTENSIONS'a da giremezler — e-Fatura/e-Arşiv UBL dosyaları,
+     * banka ekstreleri ve muhasebe aktarımları XML'dir. Bu yüzden:
+     *
+     *   UploadFile($d, $f)                 'all'  → reddedilir
+     *   UploadFile($d, $f, 'pdf,xml')             → kabul
+     *   $fileReq->move('dosya', $hedef)           → reddedilir
+     *   $fileReq->move('dosya', $hedef, 0, 'xml') → kabul
+     *
+     * Kabul eden proje dosyayı ek olarak indirme (Content-Disposition:
+     * attachment) ya da CSP sandbox ile sunmalıdır; şablonun .htaccess,
+     * web.config ve nginx örneği yükleme dizinlerinde bunu yapar.
+     */
+    public const EXPLICIT_EXTENSIONS = ['xml', 'xsl', 'xslt', 'mht', 'mhtml'];
+
+    /**
      * Yüklenen dosyanın ADI kabul edilebilir mi? Uzantısız, nokta ile
      * başlayan ve engelli bir uzantıyı herhangi bir parçasında taşıyan ad
      * reddedilir.
+     *
+     * 4.2.0: Son uzantı yalnız harf ve rakamdan oluşur (en fazla 16).
+     * Windows'ta "x.php::$DATA" adı NTFS akışı olarak x.php'ye yazılıyordu;
+     * son parça "php::$data" olduğu için engelli listesi onu tanımıyordu.
+     * Sonda nokta ya da boşluk da (Windows onları siler: "x.php." → x.php)
+     * aynı yoldan reddedilir.
      */
     public static function IsSafeUploadName(string $name): bool
     {
@@ -65,7 +90,29 @@ class FileManagerModule
             }
         }
 
-        return end($parts) !== '';
+        return preg_match('/^[a-z0-9]{1,16}$/', (string)end($parts)) === 1;
+    }
+
+    /**
+     * Uzantı izin listesinden geçiyor mu (4.2.0)? $allow: 'pdf,xml', dizi ya
+     * da 'all'/null. EXPLICIT_EXTENSIONS'takiler yalnız listede adıyla
+     * yazılmışsa geçer; 'all' onları kapsamaz.
+     */
+    public static function ExtensionAllowed(string $extension, $allow = 'all'): bool
+    {
+        $extension = strtolower(trim($extension));
+
+        if (is_string($allow)) {
+            $allow = trim($allow) === '' || strtolower(trim($allow)) === 'all' ? null : explode(',', $allow);
+        }
+
+        if ($allow === null) {
+            return !in_array($extension, self::EXPLICIT_EXTENSIONS, true);
+        }
+
+        $list = array_map(static fn($e) => strtolower(trim((string)$e, " \t.")), (array)$allow);
+
+        return in_array($extension, $list, true);
     }
 
     /**
@@ -76,6 +123,9 @@ class FileManagerModule
      * (varsayılan) .php ve .htaccess kabul ediyordu; files/ altında PHP
      * çalıştığı için bu uzaktan kod çalıştırma demekti. Yine de yalnız
      * gereken uzantıları açıkça yazın: UploadFile($d, $f, 'pdf,png,jpg').
+     *
+     * 4.2.0: 'all' EXPLICIT_EXTENSIONS'ı (xml, xsl, xslt, mht) kapsamaz;
+     * onları kabul edecek çağrı listede adıyla yazar: 'pdf,xml'.
      * */
     static function UploadFile($Destination, $File, $Allows = 'all', $saveNewName = '')
     {
@@ -108,8 +158,7 @@ class FileManagerModule
             }
             $NewFileName = $NewName . '.' . $Extension;
 
-            $exts = array_map('strtolower', str_replace(' ', '', explode(',', $Allows)));
-            if (!self::IsSafeUploadName($NewFileName) || ($Allows != 'all' && !in_array($Extension, $exts, true))) {
+            if (!self::IsSafeUploadName($NewFileName) || !self::ExtensionAllowed($Extension, $Allows)) {
                 //echo 'p2';
                 //echo $tip;
                 return '';
