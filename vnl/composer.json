@@ -3,7 +3,7 @@
         "php": ">=8.3",
         "illuminate/database": "^13.0",
         "illuminate/events": "^13.0",
-        "phpmailer/phpmailer": "^6.9",
+        "phpmailer/phpmailer": "^7.4",
         "symfony/polyfill-mbstring": "^1.31"
     },
     "config": {

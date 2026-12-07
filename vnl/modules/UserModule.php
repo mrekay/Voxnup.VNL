@@ -579,7 +579,7 @@ class UserModule
     {
         $ip = self::CurrentIp();
         // Üçüncü parti servis ile basit bir çözüm (mesela ipinfo.io)
-        $details = @file_get_contents("http://ipinfo.io/{$ip}/json");
+        $details = @file_get_contents("https://ipinfo.io/" . rawurlencode($ip) . "/json");
         if ($details) {
             $details = json_decode($details, true);
             return $details['city'] . ', ' . $details['region'] . ', ' . $details['country'];

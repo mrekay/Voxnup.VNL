@@ -92,6 +92,16 @@ PHP);
         return $data;
     }
 
+    /** 4.2.0: "HTTP://" denetlenip olduğu gibi gönderilmez; şema küçültülür. */
+    public function testUppercaseSchemeIsNormalized(): void
+    {
+        $echo = $this->decode(CurlModule::Curl('HTTP://127.0.0.1:' . self::$port . '/echo', []));
+        $this->assertSame('GET', $echo['method']);
+
+        $echo = $this->decode(CurlModule::Post('HtTp://127.0.0.1:' . self::$port . '/echo', ['a' => '1']));
+        $this->assertSame('POST', $echo['method']);
+    }
+
     public function testGetSendsNoAuthorizationWithDefaultCredentials(): void
     {
         $echo = $this->decode(CurlModule::Curl($this->url('/echo'), []));

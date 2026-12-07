@@ -13,6 +13,76 @@ kırıcı sayıldığı için **/docs/versioning** sayfasına bakın.
 
 ---
 
+## [4.2.0] — 2026-12-07
+
+Güvenlik odaklı ara sürüm. Yeni API'ler (`installVerified()`, `allowColumns()`,
+`'required'`) ve PHPMailer'ın ana sürüm geçişi (6 → 7) yüzünden yama değil
+ara sürümdür. Kaynak: çekirdeğin kendi taraması, PHP'nin Kasım 2026 güvenlik
+yayını ve Voxnup'ın güvenlik taramasından çıkan bulgular. Üç **davranış
+değişikliği** var (aşağıda **⚠** ile işaretli); hepsi bugüne kadar açık
+veren bir kullanımı kapatır.
+
+Yükseltme: `php vnl.php update --to 4.2.0`, sonra `php vnl.php doctor`.
+Migration yok. Sunucuda PHP en az **8.3.37 / 8.4.28 / 8.5.13** olmalı.
+
+### Güvenlik
+
+- **⚠ `TableModel::Select()` boş değerle ilk satırı döndürüyordu.** Boş filtre
+  sorgudan düştüğü için `User::Select(['id' => 0])` ya da
+  `X::Select(['api_key' => ''])` tablonun ilk satırını — çoğu zaman ilk
+  yöneticiyi — döndürüyordu. Artık verilen anahtarlardan birinin değeri boşsa
+  (`0`, `'0'`, `''`, `null`, `false`; `'zero' => true` anahtarda `0` geçerli)
+  `null` döner. Filtresiz `Select()` değişmedi.
+- **`$columns`'ta `'required' => true`.** Bu anahtar `SelectList()`'e verilmiş
+  ama boşsa sorgu hiç satır döndürmez (`user_id => 0` bütün tabloyu yüklüyordu).
+  Varsayılan "boş = tümü" sözleşmesi liste ekranları için korundu.
+- **VNL Table bellek yolunda sütun beyaz listesi.** `distinctFrom()`,
+  `groupFrom()`, `pivot()` ve `filterRows()` istemcinin yazdığı adı doğrudan
+  satır anahtarı yapıyordu. Satırlar ham bir kayıttan geliyorsa
+  `op=distinct&col=password` gizli sütunu döküyordu. Yeni:
+  `VnlTableRequest::from($req, [...sütunlar])` ya da `->allowColumns([...])`.
+  Listede olmayan ad 400 `VNL_TABLE_COLUMN` ile biter, filtrede yok sayılır.
+  Liste verilmezse eski davranış sürer ve günlüğe uyarı düşer; 5.0'da zorunlu.
+- **⚠ Yüklemede `xml`, `xsl`, `xslt`, `mht` yalnız açık izinle.** Tarayıcı XHTML
+  ad alanlı bir `.xml`'i aynı kökende açar ve içindeki betiği çalıştırır
+  (kalıcı XSS). `UploadFile($d, $f)` / `'all'` bunları artık reddeder;
+  `'pdf,xml'` yazan çağrı (e-Fatura gibi) etkilenmez.
+  `FileRequest::move()` dördüncü parametre `$allow` aldı:
+  `move('fatura', $hedef, 0, 'xml')`. Şablonun `.htaccess`, `web.config` ve
+  nginx örneği yükleme dizinlerindeki bu dosyalara `Content-Security-Policy:
+  sandbox` ekler. Bunlar proje dosyasıdır; güncelleme dokunmaz, elle taşıyın.
+- **Windows NTFS akışıyla `.php` yazılabiliyordu.** `x.php::$DATA` adı uzantı
+  denetiminden geçip diske `x.php` olarak yazılıyordu. Son uzantı artık yalnız
+  harf ve rakam olabilir (`IsSafeUploadName`).
+- **Panelden güncelleme imzasız kalabiliyordu.** Projeler arşivi kendileri
+  indirip açarken Ed25519 imzasını atlayabiliyordu. `VnlUpdate` artık
+  programatik yolu tek metotta sunar: `installVerified($sürüm)`,
+  `verifyArchive($arşiv, $imza)`, `prepare()`/`install()`. `--insecure`
+  karşılığı yoktur. `update` komutu da aynı yoldan geçer.
+- **`X-Forwarded-Proto`** artık `VNL_TRUSTED_PROXIES` doluysa yalnız listedeki
+  vekilden kabul edilir (`X-Forwarded-For` ile aynı kural). Liste boşsa davranış
+  değişmedi. TLS tespiti `vnl_request_is_https()` oldu.
+- **Büyük harfli şema.** `CurlModule` ve güncelleyici, `HTTPS://` gibi adresleri
+  denetledikten sonra olduğu gibi gönderiyordu; yamasız PHP'de bu düz metin
+  istekti. Şema artık küçültülüp gönderilir.
+- **PHPMailer 6.12.0 → 7.5.0.** 4 Aralık 2026'da yayımlanan sekiz açık (STARTTLS
+  yanıt enjeksiyonu, ek türünde CRLF ve diğerleri) 7.4.0'da kapandı. `MailModule`
+  değişmedi; gerçek SMTP oturumuyla sınandı.
+- **Yayın arşivinden vendor betikleri çıkarıldı.** `get_oauth_token.php`,
+  `translation-status.php` ve `bin/` dizinleri vnl/ web'e açık kurulumlarda
+  doğrudan çağrılabiliyordu. `release` bunları artık arşive almaz.
+- `UserModule::CurrentLocation()` IP adresini `ipinfo.io`'ya düz HTTP ile
+  gönderiyordu; artık HTTPS.
+
+### doctor
+
+- PHP yama eşiği **8.3.37 / 8.4.28 / 8.5.13** (oturum deposundan kod çalıştırma,
+  GHSA-658j-r8rw-q6mx, GHSA-fm2m-fjf5-v3cp).
+- Yeni uyarılar: `session.upload_progress.enabled` açık,
+  `session.serialize_handler` `php` değil, `date.timezone` geçersiz.
+
+---
+
 ## [4.1.0] — 2026-11-23
 
 Ara sürüm. Kırıcı değişiklik yoktur. Getirdikleri:

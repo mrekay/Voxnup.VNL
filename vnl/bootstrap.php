@@ -35,13 +35,28 @@ if (PHP_SAPI !== 'cli') {
 /**
  * Bağlantı TLS mi? Vekil sunucu arkasında X-Forwarded-Proto okunur.
  * Sonuç VNL_HTTPS sabitinde durur; çerez yazan her yer ona bakar.
+ *
+ * 4.2.0: VNL_TRUSTED_PROXIES doluysa X-Forwarded-Proto yalnız REMOTE_ADDR o
+ * listedeyse okunur — vnl_client_ip()'nin X-Forwarded-For için uyguladığı
+ * kuralın aynısı. Liste boşsa eski davranış sürer (başlığa güvenilir):
+ * TLS'i bir vekilde sonlandıran ve listeyi hiç yazmamış kurulumlar
+ * çerezlerinin Secure bayrağını ve HSTS'i kaybetmesin.
  */
-$isSecure = (!empty($_SERVER['HTTPS']) && strtolower($_SERVER['HTTPS']) !== 'off')
-    || (strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
-    || ((int)($_SERVER['SERVER_PORT'] ?? 0) === 443);
+function vnl_request_is_https(): bool
+{
+    if ((!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off')
+        || (int)($_SERVER['SERVER_PORT'] ?? 0) === 443) {
+        return true;
+    }
 
-if (!defined('VNL_HTTPS')) {
-    define('VNL_HTTPS', $isSecure);
+    if (strtolower(trim((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))) !== 'https') {
+        return false;
+    }
+
+    $raw  = VnlEnv::get('VNL_TRUSTED_PROXIES', '');
+    $list = is_string($raw) ? array_filter(array_map('trim', explode(',', $raw))) : [];
+
+    return $list === [] || vnl_ip_in_list((string)($_SERVER['REMOTE_ADDR'] ?? ''), $list);
 }
 
 /**
@@ -60,34 +75,36 @@ if (!defined('VNL_HTTPS')) {
  * use_strict_mode: sunucuda karşılığı olmayan, dışarıdan dayatılmış bir
  * oturum kimliği kabul edilmez; PHP yenisini üretir (session fixation).
  */
-$vnl_samesite = ucfirst(strtolower((string)VnlEnv::get('VNL_SESSION_SAMESITE', 'Lax')));
-if (!in_array($vnl_samesite, ['Lax', 'Strict', 'None'], true) || ($vnl_samesite === 'None' && !$isSecure)) {
-    $vnl_samesite = 'Lax';
+function vnl_configure_session_cookie(bool $secure): void
+{
+    $vnl_samesite = ucfirst(strtolower((string)VnlEnv::get('VNL_SESSION_SAMESITE', 'Lax')));
+    if (!in_array($vnl_samesite, ['Lax', 'Strict', 'None'], true) || ($vnl_samesite === 'None' && !$secure)) {
+        $vnl_samesite = 'Lax';
+    }
+
+    if (PHP_SAPI !== 'cli') {
+        /* Çerez adı (4.0.0): PHPSESSID yerine VNLSESSID. Aynı alan adında başka
+           bir PHP uygulamasının oturumuyla çakışmaz. Geçersiz ad PHP'yi uyarıya
+           düşürdüğü için yalnız harf/rakam kabul edilir, değilse varsayılan. */
+        $vnl_session_name = (string)VnlEnv::get('VNL_SESSION_NAME', 'VNLSESSID');
+        session_name(preg_match('/^[A-Za-z][A-Za-z0-9]{0,63}$/', $vnl_session_name) ? $vnl_session_name : 'VNLSESSID');
+        unset($vnl_session_name);
+
+        ini_set('session.use_strict_mode', '1');
+        ini_set('session.use_only_cookies', '1');
+        ini_set('session.use_trans_sid', '0');
+        ini_set('session.cookie_httponly', '1');
+
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path'     => '/',
+            'domain'   => '', // Gerekirse belirtebilirsiniz
+            'secure'   => $secure,
+            'httponly' => true,
+            'samesite' => $vnl_samesite,
+        ]);
+    }
 }
-
-if (PHP_SAPI !== 'cli') {
-    /* Çerez adı (4.0.0): PHPSESSID yerine VNLSESSID. Aynı alan adında başka
-       bir PHP uygulamasının oturumuyla çakışmaz. Geçersiz ad PHP'yi uyarıya
-       düşürdüğü için yalnız harf/rakam kabul edilir, değilse varsayılan. */
-    $vnl_session_name = (string)VnlEnv::get('VNL_SESSION_NAME', 'VNLSESSID');
-    session_name(preg_match('/^[A-Za-z][A-Za-z0-9]{0,63}$/', $vnl_session_name) ? $vnl_session_name : 'VNLSESSID');
-    unset($vnl_session_name);
-
-    ini_set('session.use_strict_mode', '1');
-    ini_set('session.use_only_cookies', '1');
-    ini_set('session.use_trans_sid', '0');
-    ini_set('session.cookie_httponly', '1');
-
-    session_set_cookie_params([
-        'lifetime' => 0,
-        'path'     => '/',
-        'domain'   => '', // Gerekirse belirtebilirsiniz
-        'secure'   => $isSecure,
-        'httponly' => true,
-        'samesite' => $vnl_samesite,
-    ]);
-}
-unset($vnl_samesite);
 
 /**
  * Güvenlik başlıkları (3.4.0) — VNL_SECURITY_HEADERS=false hepsini kapatır.
@@ -157,24 +174,28 @@ function vnl_security_headers(bool $secure): array
     return $headers;
 }
 
-if (PHP_SAPI !== 'cli' && !headers_sent()) {
-    foreach (vnl_security_headers($isSecure) as $vnl_name => $vnl_value) {
-        header($vnl_name . ': ' . $vnl_value);
+/** Güvenlik başlıklarını ve X-Powered-By imzasını gönderir. */
+function vnl_send_security_headers(bool $secure): void
+{
+    if (PHP_SAPI !== 'cli' && !headers_sent()) {
+        foreach (vnl_security_headers($secure) as $vnl_name => $vnl_value) {
+            header($vnl_name . ': ' . $vnl_value);
+        }
+        unset($vnl_name, $vnl_value);
     }
-    unset($vnl_name, $vnl_value);
-}
 
-/* İmza (4.0.0): PHP'nin "X-Powered-By: PHP/8.x.y" başlığı yerine
-   "VNL (Voxnup Not Laravel)". Sürüm bilerek yazılmaz — numara, saldırgana
-   hangi açığı deneyeceğini söyler. VNL_POWERED_BY= (boş) başlığı kaldırır. */
-if (PHP_SAPI !== 'cli' && !headers_sent()) {
-    header_remove('X-Powered-By');
-    $vnl_powered_by = VnlEnv::get('VNL_POWERED_BY', true);
-    $vnl_powered_by = $vnl_powered_by === true ? 'VNL (Voxnup Not Laravel)' : trim((string)$vnl_powered_by);
-    if ($vnl_powered_by !== '') {
-        header('X-Powered-By: ' . str_replace(["\r", "\n"], '', $vnl_powered_by));
+    /* İmza (4.0.0): PHP'nin "X-Powered-By: PHP/8.x.y" başlığı yerine
+       "VNL (Voxnup Not Laravel)". Sürüm bilerek yazılmaz — numara, saldırgana
+       hangi açığı deneyeceğini söyler. VNL_POWERED_BY= (boş) başlığı kaldırır. */
+    if (PHP_SAPI !== 'cli' && !headers_sent()) {
+        header_remove('X-Powered-By');
+        $vnl_powered_by = VnlEnv::get('VNL_POWERED_BY', true);
+        $vnl_powered_by = $vnl_powered_by === true ? 'VNL (Voxnup Not Laravel)' : trim((string)$vnl_powered_by);
+        if ($vnl_powered_by !== '') {
+            header('X-Powered-By: ' . str_replace(["\r", "\n"], '', $vnl_powered_by));
+        }
+        unset($vnl_powered_by);
     }
-    unset($vnl_powered_by);
 }
 
 $cDefinitions = new ConfigDefinitions();
@@ -242,6 +263,18 @@ vnl_load_dir('helpers');
 /* Projenin enum'ları (4.0.0). Çekirdek enums/ taşımaz; proje koyarsa
    yardımcılardan hemen sonra, modüllerden önce yüklenir. */
 vnl_load_dir('enums');
+
+/* TLS, oturum çerezi ve güvenlik başlıkları (4.2.0: yardımcılardan SONRA —
+   vnl_request_is_https() vekil listesi için vnl_ip_in_list()'i kullanır).
+   Hepsi oturum açılmadan (Session::init) ve çıktıdan önce. */
+$isSecure = defined('VNL_HTTPS') ? (bool)VNL_HTTPS : vnl_request_is_https();
+
+if (!defined('VNL_HTTPS')) {
+    define('VNL_HTTPS', $isSecure);
+}
+
+vnl_configure_session_cookie($isSecure);
+vnl_send_security_headers($isSecure);
 
 ob_start();
 

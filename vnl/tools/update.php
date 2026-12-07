@@ -277,6 +277,162 @@ final class VnlUpdate
     }
 
     /* ---------------------------------------------------------------- */
+    /* Programatik kurulum (4.2.0)                                       */
+    /* ---------------------------------------------------------------- */
+
+    /**
+     * Arşivi imzasına karşı doğrular; değilse istisna. Yalnız bu kurulumun
+     * vnl/KEYS'ine güvenir ve --insecure karşılığı YOKTUR: imza yoksa, sodium
+     * yoksa ya da KEYS boşsa da reddeder. Panelden ya da koddan güncelleyen
+     * proje arşivi bundan geçirmeden açmamalıdır.
+     *
+     * @return array{verified:bool,message:string}
+     */
+    public function verifyArchive(string $blob, ?string $signature): array
+    {
+        return $this->authenticate($blob, $signature, $this->keys(), false);
+    }
+
+    /**
+     * Yayını (arşiv + .sig) indirir ve imzasını doğrular; çekirdeğe dokunmaz.
+     * $version null ise kurulu ana sürümün en yenisi.
+     *
+     * @return array{version:string,blob:string,signature:?string,message:string}
+     */
+    public function downloadVerified(?string $version = null): array
+    {
+        $release = $this->release($version);
+        $blob    = $this->httpGet($release['url']);
+        $sig     = $release['sig'] !== '' ? $this->httpGet($release['sig']) : null;
+        $auth    = $this->verifyArchive($blob, $sig);
+
+        return ['version' => $release['version'], 'blob' => $blob, 'signature' => $sig, 'message' => $auth['message']];
+    }
+
+    /**
+     * Arşivi doğrular ve geçici bir dizine açar; çekirdeğe DOKUNMAZ.
+     *
+     * Sıra: imza (arşiv açılmadan önce — tar ayrıştırıcısı da saldırı
+     * yüzeyidir) → aç → MANIFEST → sürüm → PHP gereksinimi → ana sürüm kuralı.
+     * Başarısızlıkta geçici dizin silinir ve istisna atılır; başarıda dönen
+     * 'temp' dizinini install() ya da removeTree() temizler.
+     *
+     * $options: expected (?string, beklenen sürüm), insecure (bool),
+     *           allowDowngrade (bool), major (?int, --major), label (string)
+     *
+     * @return array{version:string,dir:string,temp:string,files:int,verified:bool,message:string}
+     */
+    public function prepare(string $blob, ?string $signature, array $options = []): array
+    {
+        $auth = $this->authenticate($blob, $signature, $this->keys(), !empty($options['insecure']));
+
+        $temp = $this->tempDir();
+
+        try {
+            $unpacked  = $this->unpack($blob, $temp, (string)($options['label'] ?? 'arsiv'));
+            $installed = $this->installedVersion();
+            $major     = isset($options['major']) ? (int)$options['major'] : null;
+
+            $this->checkVersion($unpacked['version'], $installed, $options['expected'] ?? null, !empty($options['allowDowngrade']));
+            self::checkPhp($unpacked['dir']);
+
+            if (self::major($unpacked['version']) !== self::major($installed)
+                && ($major === null || $major !== self::major($unpacked['version']))) {
+                throw new RuntimeException(
+                    "Arsiv {$unpacked['version']} — baska bir ANA surum. Bilerek gecmek icin: --major "
+                    . self::major($unpacked['version'])
+                );
+            }
+        } catch (Throwable $e) {
+            $this->removeTree($temp);
+
+            throw $e;
+        }
+
+        return $unpacked + ['temp' => $temp, 'verified' => $auth['verified'], 'message' => $auth['message']];
+    }
+
+    /**
+     * Kurulu çekirdekte yayımlandığı gibi olmayan dosyalar (değişmiş + eksik).
+     * MANIFEST yoksa boş liste: sınanamıyor.
+     */
+    public function dirtyFiles(): array
+    {
+        $manifest = $this->manifest(VNL_PATH . '/MANIFEST');
+
+        if ($manifest === null) {
+            return [];
+        }
+
+        $diff = $this->compare(VNL_PATH, $manifest);
+
+        return array_merge($diff['changed'], $diff['missing']);
+    }
+
+    /**
+     * prepare()'in açtığı ağacı uygular (yedek: vnl.bak/) ve geçici dizini siler.
+     *
+     * @return array{written:int,deleted:int,skipped:int}
+     */
+    public function install(array $prepared, ?string $backup = null): array
+    {
+        try {
+            return $this->apply($prepared['dir'], VNL_PATH, $backup ?? VNL_ROOT . '/vnl.bak');
+        } finally {
+            $this->removeTree($prepared['temp']);
+        }
+    }
+
+    /**
+     * Panelden ya da koddan güncelleme için TEK giriş (4.2.0).
+     *
+     *   require_once VNL_PATH . '/tools/update.php';
+     *   $sonuc = (new VnlUpdate())->installVerified('4.2.0');
+     *
+     * İndirir, imzayı kurulu vnl/KEYS'e karşı doğrular (atlatılamaz), açar,
+     * MANIFEST'i ve sürüm/PHP/ana sürüm kurallarını sınar, yedek alıp uygular.
+     * Herhangi bir adım tutmazsa istisna atar ve çekirdeğe dokunmaz.
+     * Kendi indirdiği arşivi kuracak proje $options['blob'] ve
+     * $options['signature'] verir (imza yine zorunludur).
+     *
+     * $options: blob, signature, force (bool: kurcalanmış çekirdeğin üzerine
+     *           yaz), allowDowngrade (bool), major (?int), backup (?string)
+     *
+     * @return array{version:string,written:int,deleted:int,skipped:int,message:string}
+     */
+    public function installVerified(?string $version = null, array $options = []): array
+    {
+        if (empty($options['force']) && ($dirty = $this->dirtyFiles()) !== []) {
+            throw new RuntimeException(
+                'Kurulu cekirdekte ' . count($dirty) . ' dosya yayimlandigi gibi degil: '
+                . implode(', ', array_slice($dirty, 0, 5)) . '. Guncelleme durduruldu (force ile gecilir).'
+            );
+        }
+
+        if (array_key_exists('blob', $options)) {
+            $blob      = (string)$options['blob'];
+            $signature = isset($options['signature']) ? (string)$options['signature'] : null;
+            $expected  = $version;
+        } else {
+            $release   = $this->release($version, isset($options['major']) && $version === null ? (int)$options['major'] : null);
+            $blob      = $this->httpGet($release['url']);
+            $signature = $release['sig'] !== '' ? $this->httpGet($release['sig']) : null;
+            $expected  = $release['version'];
+        }
+
+        $prepared = $this->prepare($blob, $signature, [
+            'expected'       => $expected,
+            'insecure'       => false,
+            'allowDowngrade' => !empty($options['allowDowngrade']),
+            'major'          => $options['major'] ?? null,
+        ]);
+
+        $result = $this->install($prepared, $options['backup'] ?? null);
+
+        return ['version' => $prepared['version'], 'message' => $prepared['message']] + $result;
+    }
+
+    /* ---------------------------------------------------------------- */
     /* Bütünlük                                                          */
     /* ---------------------------------------------------------------- */
 
@@ -586,6 +742,10 @@ final class VnlUpdate
             throw new RuntimeException("Yalniz https adresinden indirilir: {$url}");
         }
 
+        /* 4.2.0: denetlenen ile gönderilen aynı olsun — yamasız PHP'de
+           "HTTPS://" http sarmalayıcısında düz metin gider. */
+        $url = 'https://' . substr($url, 8);
+
         $body = @file_get_contents($url, false, $context, 0, self::MAX_DOWNLOAD + 1);
         if ($body === false) {
             throw new RuntimeException("Indirilemedi: {$url}");
@@ -804,16 +964,15 @@ TXT
         }
 
         /* Kurulu cekirdek kurcalanmis mi? Uzerine yazmadan once sorulur. */
-        $manifest = $updater->manifest(VNL_PATH . '/MANIFEST');
-        if ($manifest !== null) {
-            $diff = $updater->compare(VNL_PATH, $manifest);
-            $dirty = count($diff['changed']) + count($diff['missing']);
+        $dirtyFiles = $updater->dirtyFiles();
+        if ($dirtyFiles !== []) {
+            $dirty = count($dirtyFiles);
 
-            if ($dirty > 0 && !$force) {
+            if (!$force) {
                 $out();
                 $out("  DURDURULDU: kurulu cekirdekte {$dirty} dosya yayimlandigi gibi degil.");
                 $out();
-                foreach (array_slice(array_merge($diff['changed'], $diff['missing']), 0, 10) as $f) {
+                foreach (array_slice($dirtyFiles, 0, 10) as $f) {
                     $out('    ' . $f);
                 }
                 $out();
@@ -857,47 +1016,34 @@ TXT
             $sig   = $release['sig'] !== '' ? $updater->httpGet($release['sig']) : null;
         }
 
-        /* Kaynak: imza, arsiv ACILMADAN once (tar ayristiricisi da saldiri yuzeyidir). */
-        $auth = $updater->authenticate($blob, $sig, $updater->keys(), $insecure);
+        /* Imza (arsiv ACILMADAN once), MANIFEST, surum, PHP ve ana surum
+           kurallari: prepare() — panelden kuran kodla ayni yol (4.2.0). */
+        $prepared = $updater->prepare($blob, $sig, [
+            'expected'       => $expected,
+            'insecure'       => $insecure,
+            'allowDowngrade' => $downgrade,
+            'major'          => $majorTo !== null ? (int)$majorTo : null,
+            'label'          => $label,
+        ]);
         $out();
-        $out('  ' . $auth['message']);
+        $out('  ' . $prepared['message']);
 
-        /* Ac ve dogrula */
-        $temp = $updater->tempDir();
-        try {
-            $unpacked = $updater->unpack($blob, $temp, $label);
+        $out('  Arsiv dogrulandi: ' . $prepared['version'] . ' (' . $prepared['files'] . ' dosya)');
+        $out('  Yedek aliniyor ve uygulaniyor: vnl.bak/ <- vnl/');
+        $result = $updater->install($prepared, $backup);
 
-            $updater->checkVersion($unpacked['version'], $updater->installedVersion(), $expected, $downgrade);
-            VnlUpdate::checkPhp($unpacked['dir']);
-
-            /* --file ile gelen arşiv de ana sürüm kuralına uyar. */
-            if (VnlUpdate::major($unpacked['version']) !== $installedMajor
-                && ($majorTo === null || (int)$majorTo !== VnlUpdate::major($unpacked['version']))) {
-                throw new RuntimeException(
-                    "Arsiv {$unpacked['version']} — baska bir ANA surum. Bilerek gecmek icin: --major "
-                    . VnlUpdate::major($unpacked['version'])
-                );
-            }
-
-            $out('  Arsiv dogrulandi: ' . $unpacked['version'] . ' (' . $unpacked['files'] . ' dosya)');
-            $out('  Yedek aliniyor ve uygulaniyor: vnl.bak/ <- vnl/');
-            $result = $updater->apply($unpacked['dir'], VNL_PATH, $backup);
-
-            $out();
-            $out('  ' . $updater->installedVersion() . ' kuruldu.');
-            $out('    ' . $result['written'] . ' yazildi, '
-                . $result['deleted'] . ' silindi, '
-                . $result['skipped'] . " degismedi.");
-            $out();
-            $out('  Simdi:');
-            $out('    php vnl.php doctor');
-            $out('    php vnl.php migrate --status');
-            $out();
-            $out('  Bir sorun cikarsa: php vnl.php update --rollback');
-            $out();
-        } finally {
-            $updater->removeTree($temp);
-        }
+        $out();
+        $out('  ' . $updater->installedVersion() . ' kuruldu.');
+        $out('    ' . $result['written'] . ' yazildi, '
+            . $result['deleted'] . ' silindi, '
+            . $result['skipped'] . " degismedi.");
+        $out();
+        $out('  Simdi:');
+        $out('    php vnl.php doctor');
+        $out('    php vnl.php migrate --status');
+        $out();
+        $out('  Bir sorun cikarsa: php vnl.php update --rollback');
+        $out();
 
         return 0;
     } catch (Throwable $e) {

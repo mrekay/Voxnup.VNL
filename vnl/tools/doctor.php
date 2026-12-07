@@ -404,19 +404,56 @@ TXT
         'VNL 4.0 PHP 8.3 ister (Illuminate 13); kurulu surum ' . PHP_VERSION . '.'
     );
 
-    /* PHP 2026-10-21 güvenlik yayını: CVE-2026-109618 ve CVE-2026-109619,
-       ikisi de uzaktan kod çalıştırma. Her dalın yamalı ilk sürümü; listede
-       olmayan yeni dallar yamalı doğdu. 8.2 ve öncesi zaten desteklenmiyor. */
-    $phpPatched = [80300 => 80336, 80400 => 80427, 80500 => 80512];
+    /* PHP güvenlik yamaları. Her dalın yamalı ilk sürümü; listede olmayan
+       yeni dallar yamalı doğdu. 8.2 ve öncesi zaten desteklenmiyor.
+         2026-10 (8.3.36/8.4.27/8.5.12): uzaktan kod çalıştırma
+                 (GHSA-w8hw-w9fx-j79w, GHSA-6wmf-4rv5-p3rp)
+         2026-11 (8.3.37/8.4.28/8.5.13, 4.2.0): oturum deposundan uzaktan
+                 kod çalıştırma (GHSA-658j-r8rw-q6mx, GHSA-fm2m-fjf5-v3cp),
+                 saat dilimi önbelleğinde use-after-free (GHSA-gr4f-wgx5-jpfv),
+                 büyük harfli "HTTPS://" şemasının düz metin gitmesi
+                 (GHSA-f6gg-rchx-xw8j). VNL oturumu varsayılan dosya
+                 işleyicisinde tutar; ilk ikisi doğrudan ilgilidir. */
+    $phpPatched = [80300 => 80337, 80400 => 80428, 80500 => 80513];
     $phpBranch  = intdiv(PHP_VERSION_ID, 100) * 100;
     $checks[] = $check(
-        'PHP guvenlik yamasi (CVE-2026-109618, CVE-2026-109619)',
+        'PHP guvenlik yamasi (2026-11: oturum deposundan kod calistirma)',
         $phpBranch >= 80300 && PHP_VERSION_ID >= ($phpPatched[$phpBranch] ?? 0),
-        'PHP ' . PHP_VERSION . " uzaktan kod calistirma acigi tasiyor. En az\n"
-        . "        8.3.36 / 8.4.27 / 8.5.12'ye guncelleyin. Bu denetim komut\n"
+        'PHP ' . PHP_VERSION . " uzaktan kod calistirma aciklari tasiyor. En az\n"
+        . "        8.3.37 / 8.4.28 / 8.5.13'e guncelleyin. Bu denetim komut\n"
         . "        satirindaki PHP'yi olcer; web sunucusu (FPM, mod_php) ayri bir\n"
         . "        kurulumsa onun surumunu da denetleyin (phpinfo())."
     );
+
+    /* Oturum ayarları (4.2.0). Yamalı PHP'de de saldırı yüzeyini daraltır.
+       İkisi de PHP_INI_PERDIR'dir: çalışma anında ini_set ile değişmez,
+       php.ini / .user.ini / .htaccess (php_flag) ile ayarlanır. CLI'ın
+       ini'si web'inkinden farklı olabilir; ikisini de denetleyin. */
+    $checks[] = $check(
+        'session.upload_progress kapali',
+        !filter_var(ini_get('session.upload_progress.enabled'), FILTER_VALIDATE_BOOLEAN),
+        "Yukleme ilerlemesi oturum dosyasina istemcinin sectigi veriyi yazar;\n"
+        . "        VNL kullanmaz. php.ini: session.upload_progress.enabled = Off",
+        false
+    );
+    $checks[] = $check(
+        'session.serialize_handler = php',
+        in_array((string)ini_get('session.serialize_handler'), ['', 'php'], true),
+        'Oturum serilestiricisi ' . ini_get('session.serialize_handler') . ". Ayni oturum dizinini\n"
+        . "        paylasan uygulamalar farkli serilestirici kullanirsa oturum verisi\n"
+        . "        nesneye cevrilebilir. php.ini: session.serialize_handler = php",
+        false
+    );
+    $iniTz = (string)ini_get('date.timezone');
+    $checks[] = $check(
+        'date.timezone gecerli',
+        $iniTz === '' || in_array($iniTz, timezone_identifiers_list(), true),
+        "php.ini'deki date.timezone ({$iniTz}) gecersiz. Baslangicta basilan uyari,\n"
+        . "        yamasiz PHP'de bellek hatasini tetikler. Gecerli bir ad yazin\n"
+        . "        (Europe/Istanbul) ya da satiri silin; VNL APP_TIMEZONE'u kullanir.",
+        false
+    );
+    unset($iniTz);
 
     /* PDO eklentisi DB_DRIVER'a göre (4.0.1). */
     $extensions = ['mbstring' => true, 'json' => true, 'openssl' => true, 'zlib' => false];

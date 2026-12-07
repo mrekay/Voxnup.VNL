@@ -12,6 +12,40 @@
 require_once VNL_PATH . '/tools/tar.php';
 require_once VNL_PATH . '/tools/signature.php';
 
+/**
+ * Arşive (ve MANIFEST'e) girmeyen vendor dosyaları (4.2.0).
+ *
+ * Paketlerin örnek, komut satırı ve geliştirme betikleri çekirdeğin işine
+ * yaramaz ama vnl/ web'e açık kurulduğunda (nginx panel şablonları her .php'yi
+ * çalıştırır) doğrudan çağrılabiliyordu: phpmailer'ın get_oauth_token.php'si
+ * form basıp yol ifşa eden bir hata veriyordu. Composer yeniden kurduğunda
+ * geri gelirler; burada her yayında yeniden ayıklanırlar.
+ */
+const VNL_RELEASE_EXCLUDE = [
+    '~^vnl/vendor/bin/~',
+    '~^vnl/vendor/[^/]+/[^/]+/(bin|docs?|examples?|tests?|Tests)/~',
+    '~^vnl/vendor/[^/]+/[^/]+/Resources/bin/~',
+    '~^vnl/vendor/phpmailer/phpmailer/get_oauth_token\.php$~',
+];
+
+/** Yayına girecek dosyalar: vnl/ eksi VNL_RELEASE_EXCLUDE. */
+function vnl_release_files(): array
+{
+    return array_filter(
+        VnlTar::scan(VNL_PATH, 'vnl'),
+        static function (string $entry): bool {
+            foreach (VNL_RELEASE_EXCLUDE as $pattern) {
+                if (preg_match($pattern, $entry)) {
+                    return false;
+                }
+            }
+
+            return true;
+        },
+        ARRAY_FILTER_USE_KEY
+    );
+}
+
 return static function (array $args): int {
     if (in_array('--help', $args, true) || in_array('-h', $args, true)) {
         fwrite(STDOUT, <<<TXT
@@ -129,7 +163,7 @@ TXT
     $manifestPath = VNL_PATH . '/MANIFEST';
     @unlink($manifestPath);
 
-    $files = VnlTar::scan(VNL_PATH, 'vnl');
+    $files = vnl_release_files();
 
     $lines = [];
     foreach ($files as $entry => $path) {
@@ -143,7 +177,7 @@ TXT
     file_put_contents($manifestPath, implode("\n", $lines) . "\n");
 
     /* 2) Arsiv — MANIFEST dahil. */
-    $files = VnlTar::scan(VNL_PATH, 'vnl');
+    $files = vnl_release_files();
 
     if (!is_dir($out) && !mkdir($out, 0755, true) && !is_dir($out)) {
         fwrite(STDERR, "\n  Cikti dizini olusturulamadi: {$out}\n\n");

@@ -36,6 +36,18 @@ RewriteRule ^(vnl\.bak|dist|tests|docker)(/|$) - [F,L,NC]
 # yalnız kökteki index.php'dir.
 RewriteRule ^(files|uploads?|media|storage)/.*\.(php\d*|phtml|pht|phar|phps|pgif|cgi|pl|py|shtml?)(\.|/|$) - [F,L,NC]
 
+# Yükleme dizinlerindeki XML/MHT belgeleri betik çalıştıramaz (4.2.0).
+# Tarayıcı XHTML ad alanlı bir .xml'i aynı kökende belge olarak açar ve
+# içindeki <script> çalışır. Çekirdek bu uzantıları yalnız açıkça izin
+# verilince kabul eder (FileManagerModule::EXPLICIT_EXTENSIONS); kabul eden
+# projede dosya yine görüntülenir/indirilir ama sandbox'ta, betiksiz.
+<IfModule mod_headers.c>
+    <If "%{REQUEST_URI} =~ m#/(files|uploads?|media|storage)/[^?]*\.(xml|xsl|xslt|mht|mhtml)$#i">
+        Header always set Content-Security-Policy "sandbox"
+        Header always set X-Content-Type-Options "nosniff"
+    </If>
+</IfModule>
+
 # Dizinin kendi adı (/jobs, /config/) bir SAYFA adresidir ve nginx'teki gibi
 # ön denetleyiciye gider. Dizin var olduğu için aşağıdaki !-d koşulu onu
 # atlardı; 3.4.0'ın ilk hâlinde bu adresler 403 dönüyordu. Eğik çizgisiz

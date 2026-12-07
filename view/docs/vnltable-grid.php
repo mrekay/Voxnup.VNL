@@ -362,12 +362,30 @@ public function getList($req)
                         </p>
 
                         <div class="vnl-code mb-5">
-                            <pre class="mb-0" style="background: transparent; white-space: pre-wrap;"><code>if ($t-&gt;op === VnlTableRequest::OP_DISTINCT) {
+                            <pre class="mb-0" style="background: transparent; white-space: pre-wrap;"><code>// 4.2.0: bellek yolunun kabul edeceği sütunlar — tablodaki adlar
+$t = VnlTableRequest::from($req, ['id', 'ad', 'sehir', 'tutar']);   // ya da $t-&gt;allowColumns([...])
+
+if ($t-&gt;op === VnlTableRequest::OP_DISTINCT) {
     $t-&gt;distinctFrom($satirlar);   // daraltma + arama + sayım + yanıt
 }
 
 $satirlar = $t-&gt;filterRows($satirlar);   // dizi ya da nesne satırlar
 $tek      = $t-&gt;matches($satir);         // tek satır sınaması</code></pre>
+                        </div>
+
+                        <div class="alert alert-warning d-flex align-items-start p-4 mb-5">
+                            <i class="fa-solid fa-triangle-exclamation fs-2 text-warning me-3"></i>
+                            <span class="text-body fs-6">
+                                <b>Sütun listesini verin (4.2.0).</b> Bellek yolunda istemcinin yazdığı ad
+                                (<code>col</code>, <code>by</code>, <code>pivot</code>, filtre adları) doğrudan
+                                satır anahtarı olur. Satırlar ham bir kayıttan geliyorsa
+                                (<code>Capsule::table('tbl_users')-&gt;get()</code>, <code>$hidden</code>'sız model)
+                                <code>op=distinct&amp;col=password</code> ekranda hiç gösterilmeyen bir sütunu döker.
+                                Liste verilince <code>distinctFrom()</code>, <code>groupFrom()</code> ve
+                                <code>pivot()</code> listede olmayan adda 400 <code>VNL_TABLE_COLUMN</code> ile biter,
+                                <code>filterRows()</code> o filtreyi yok sayar. Liste verilmezse eski davranış sürer
+                                ve günlüğe bir uyarı düşer; 5.0'da zorunlu olacak.
+                            </span>
                         </div>
 
                         <div class="table-responsive border rounded bg-body-tertiary mb-0">

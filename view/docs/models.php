@@ -289,6 +289,24 @@ X::SelectList(['status' =&gt; 0])-&gt;get();   // yalnız status = 0 olanlar
 X::SelectList(['status' =&gt; ''])-&gt;get();  // filtre yok — hepsi</code></pre>
                         </div>
 
+                        <h5 class="fw-bold text-body-emphasis mb-3">Boş değer ve tek kayıt — <code>Select()</code>, <code>'required' =&gt; true</code> (4.2.0)</h5>
+                        <p class="fs-6 text-body mb-4">
+                            "Boş = filtre yok" kuralı liste ekranları içindir; kimlik ya da sahiplik süzen bir anahtarda tehlikelidir. Bu yüzden:
+                        </p>
+                        <ul class="fs-6 text-body mb-4">
+                            <li class="mb-2"><code>Select()</code>'e verilen anahtarlardan birinin değeri boşsa (<code>0</code>, <code>'0'</code>, <code>''</code>, <code>null</code>, <code>false</code>; <code>'zero' =&gt; true</code> anahtarda <code>0</code> geçerlidir) sorgu çalışmaz, <code>null</code> döner. Önceden filtre düşüyor ve <code>User::Select(['id' =&gt; 0])</code> tablonun ilk satırını — çoğu zaman ilk yöneticiyi — döndürüyordu. Hiç filtre verilmeyen <code>Select()</code> eskisi gibi ilk satırı döndürür.</li>
+                            <li class="mb-2"><code>'required' =&gt; true</code> işaretli anahtar <code>SelectList()</code>'e <b>verilmiş ama boşsa</b> hiçbir satır dönmez. Anahtar hiç verilmezse zorunluluk yoktur.</li>
+                        </ul>
+                        <div class="vnl-code mb-5">
+                            <pre class=" mb-0" style="background: transparent; white-space: pre-wrap;"><code>protected static $columns = [
+    'user_id' =&gt; ['name' =&gt; 'tbl_uyelik.user_id', 'required' =&gt; true],
+];
+
+Uyelik::SelectList(['user_id' =&gt; 0])-&gt;get();   // boş liste (önceden: bütün tablo)
+Uyelik::SelectList([])-&gt;get();                 // anahtar yok — hepsi
+Uye::Select(['api_key' =&gt; ''])                  // null (önceden: ilk satır)</code></pre>
+                        </div>
+
                         <h5 class="fw-bold text-body-emphasis mb-3">Desteklenen Operatörler</h5>
                         <div class="table-responsive border rounded bg-body-tertiary mb-6">
                             <table class="table align-middle table-row-dashed fs-6 gy-4 mb-0">
